@@ -9,7 +9,7 @@ import {
   explainForm,
   normalizeInfinitive,
 } from "./conjugator.js";
-import { contextSentence } from "./sentences.js";
+import { contextSentence, englishMeaning } from "./sentences.js";
 
 const elements = {
   form: document.querySelector("#verb-form"),
@@ -226,7 +226,11 @@ function renderConjugationRows(forms) {
     const formWrap = make("span", "form-wrap");
     const conjugated = make("span", "conjugated-form", item.form);
     conjugated.lang = "es";
-    const meaning = make("span", "form-meaning", `${item.english} · ${state.verb.translation}`);
+    const meaning = make(
+      "span",
+      "form-meaning",
+      englishMeaning(state.verb, state.tense, item.personIndex) ?? `${item.english} · ${state.verb.translation}`,
+    );
     formWrap.append(conjugated, meaning);
     select.append(subject, formWrap);
     select.addEventListener("click", () => {
@@ -299,7 +303,10 @@ function renderLearningPanel(forms) {
   } else {
     const capitalized = selected.form.charAt(0).toLocaleUpperCase("es") + selected.form.slice(1);
     elements.exampleSpanish.textContent = state.mood === "imperative" ? `¡${capitalized}!` : `${capitalized}.`;
-    elements.exampleEnglish.textContent = `${TENSE_INDEX.get(state.tense).englishLabel} of “${state.verb.translation}”.`;
+    const meaning = englishMeaning(state.verb, state.tense, selected.personIndex);
+    elements.exampleEnglish.textContent = meaning
+      ? `${meaning.charAt(0).toLocaleUpperCase("en")}${meaning.slice(1)}${meaning.endsWith("!") ? "" : "."}`
+      : `${TENSE_INDEX.get(state.tense).englishLabel} of “${state.verb.translation}”.`;
   }
 }
 

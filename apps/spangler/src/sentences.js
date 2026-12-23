@@ -99,6 +99,137 @@ function englishPast(verb, agreement) {
   return englishForms(verb).past;
 }
 
+// The English meaning of one conjugated form, built from the verb's translation:
+// hablar, futurePerfect, yo → "I will have spoken / talked".
+
+// Translations whose wording doesn't conjugate on its own (to usually (do), to have just (done)).
+const GLOSS_TRANSLATIONS = { soler: "to tend to", acabar: "to finish" };
+
+// Modals keep their own form in the present but need a full verb everywhere else; "should"
+// has none, so it drops out.
+const MODAL_STAND_INS = { can: "be able to", must: "have to", should: null };
+
+const GLOSS_PEOPLE = {
+  I: { subject: "I", agreement: "1sg", poss: "my", self: "myself" },
+  you: { subject: "you", agreement: "plural", poss: "your", self: "yourself" },
+  heShe: { subject: "he / she", agreement: "3sg", poss: "his / her", self: "himself / herself" },
+  we: { subject: "we", agreement: "plural", poss: "our", self: "ourselves" },
+  youAll: { subject: "you all", agreement: "plural", poss: "your", self: "yourselves" },
+  they: { subject: "they", agreement: "plural", poss: "their", self: "themselves" },
+  it: { subject: "it", agreement: "3sg", poss: "its", self: "itself" },
+};
+
+// Llueve and nieva have no person behind them: "it rains".
+const WEATHER_VERBS = new Set(["llover", "nevar"]);
+
+// Usted and ustedes take third-person forms in Spanish but "you" in English.
+const GLOSS_PERSONS = [
+  [GLOSS_PEOPLE.I],
+  [GLOSS_PEOPLE.you],
+  [GLOSS_PEOPLE.heShe, GLOSS_PEOPLE.you],
+  [GLOSS_PEOPLE.we],
+  [GLOSS_PEOPLE.youAll],
+  [GLOSS_PEOPLE.they, GLOSS_PEOPLE.youAll],
+];
+
+const IMPERATIVE_GLOSS_PERSONS = [null, GLOSS_PEOPLE.you, GLOSS_PEOPLE.you, GLOSS_PEOPLE.we, GLOSS_PEOPLE.youAll, GLOSS_PEOPLE.youAll];
+
+// How each tense turns a verb's base form into English, with any word that precedes the subject.
+const GLOSS_TENSES = {
+  present: { verb: (f, a) => englishPresent(f.base, a) },
+  preterite: { verb: (f, a) => englishPast(f.base, a) },
+  imperfect: { verb: (f) => `used to ${f.base}` },
+  presentPerfect: { verb: (f, a) => `${englishPresent("have", a)} ${f.participle}` },
+  future: { verb: (f) => `will ${f.base}` },
+  conditional: { verb: (f) => `would ${f.base}` },
+  pluperfect: { verb: (f) => `had ${f.participle}` },
+  futurePerfect: { verb: (f) => `will have ${f.participle}` },
+  conditionalPerfect: { verb: (f) => `would have ${f.participle}` },
+  presentSubjunctive: { lead: "(that)", verb: (f, a) => englishPresent(f.base, a) },
+  imperfectSubjunctive: { lead: "(if)", verb: (f, a) => (f.base === "be" ? "were" : englishPast(f.base, a)) },
+  presentPerfectSubjunctive: { lead: "(that)", verb: (f, a) => `${englishPresent("have", a)} ${f.participle}` },
+  pluperfectSubjunctive: { lead: "(if)", verb: (f) => `had ${f.participle}` },
+};
+
+const NON_FINITE_GLOSSES = [
+  (f) => `to ${f.base}`,
+  (f) => f.gerund,
+  (f) => f.participle,
+  (f) => `to have ${f.participle}`,
+  (f) => `having ${f.participle}`,
+];
+
+// "to speak / to talk" → ["speak", "talk"]; modals such as "can" carry no "to".
+function glossAlternatives(verb, keepModals) {
+  const translation = GLOSS_TRANSLATIONS[verb.infinitive] ?? verb.translation;
+  const phrases = translation.split(" / ").map((phrase) => {
+    if (phrase.startsWith("to ")) return phrase.slice(3);
+    return keepModals ? phrase : MODAL_STAND_INS[phrase];
+  });
+  return [...new Set(phrases.filter(Boolean))];
+}
+
+// Applies `conjugate` to the head verb of each phrase, so "look for" becomes "looked for".
+function conjugatePhrases(phrases, conjugate, person) {
+  return phrases.map((phrase) => {
+    const [head, ...rest] = phrase.split(" ");
+    const tail = rest.join(" ")
+      .replace(/\bone's\b/g, person?.poss ?? "one's")
+      .replace(/\boneself\b/g, person?.self ?? "oneself");
+    // A modal is already finite: "can" stays "can".
+    const verb = head in MODAL_STAND_INS ? head : conjugate(englishForms(head), person?.agreement);
+    return `${verb} ${tail}`.trim();
+  });
+}
+
+// "will have spoken", "will have talked" → "will have spoken / talked".
+function joinAlternatives(phrases) {
+  const unique = [...new Set(phrases)];
+  if (unique.length === 1) return unique[0];
+  const split = unique.map((phrase) => phrase.split(" "));
+  const shortest = Math.min(...split.map((words) => words.length));
+  let shared = 0;
+  while (shared < shortest - 1 && split.every((words) => words[shared] === split[0][shared])) shared += 1;
+  const prefix = split[0].slice(0, shared).join(" ");
+  const rest = split.map((words) => words.slice(shared).join(" ")).join(" / ");
+  return prefix ? `${prefix} ${rest}` : rest;
+}
+
+/**
+ * The English meaning of the form shown for this tense and person, such as "I will have
+ * spoken / talked" for habré hablado. Returns null when the verb has no known translation.
+ */
+export function englishMeaning(verb, tenseId, personIndex) {
+  if (verb.generated) return null;
+
+  if (tenseId === "nonFinite") {
+    return joinAlternatives(conjugatePhrases(glossAlternatives(verb, false), NON_FINITE_GLOSSES[personIndex]));
+  }
+
+  if (tenseId === "affirmativeImperative" || tenseId === "negativeImperative") {
+    const person = IMPERATIVE_GLOSS_PERSONS[personIndex];
+    if (!person) return null;
+    const command = joinAlternatives(conjugatePhrases(glossAlternatives(verb, false), (f) => f.base, person));
+    const lead = personIndex === 3
+      ? { affirmativeImperative: "let's", negativeImperative: "let's not" }[tenseId]
+      : `(${person.subject})${tenseId === "negativeImperative" ? " don't" : ""}`;
+    return `${lead} ${command}!`;
+  }
+
+  const tense = GLOSS_TENSES[tenseId];
+  const alternatives = glossAlternatives(verb, tenseId === "present" || tenseId === "presentSubjunctive");
+  const people = personIndex === 2 && WEATHER_VERBS.has(verb.infinitive) ? [GLOSS_PEOPLE.it] : GLOSS_PERSONS[personIndex];
+  const clauses = people.map((person) => ({
+    subject: person.subject,
+    predicate: joinAlternatives(conjugatePhrases(alternatives, tense.verb, person)),
+  }));
+  // He / she speaks but you speak: share the predicate only when English agrees.
+  const text = clauses.every((clause) => clause.predicate === clauses[0].predicate)
+    ? `${clauses.map((clause) => clause.subject).join(" / ")} ${clauses[0].predicate}`
+    : clauses.map((clause) => `${clause.subject} ${clause.predicate}`).join("; ");
+  return tense.lead ? `${tense.lead} ${text}` : text;
+}
+
 function fillPlaceholders(text, spanishIndex, englishIndex) {
   return text
     .replace(/\{(mis?(?::f)?)\}/g, (_, key) => SPANISH_POSSESSIVES[key][spanishIndex])
